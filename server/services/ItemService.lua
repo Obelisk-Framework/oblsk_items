@@ -367,9 +367,8 @@ function ItemService.queueAdd(tx, source, baseItem, amount, data, forceNewStack)
 end
 
 --- Binding registry: key -> { live = bool, hint = string|nil, uses = { [pluginName] = description|true } }.
---- Populated by ItemService.registerRequirements, called once per plugin at
---- boot (core/core/server/bootstrap.lua) with that plugin's
---- shared/config.lua Config.Requires.bindings table.
+--- Populated by ItemService.registerRequirements during the module register phase
+--- with each plugin's shared/config.lua Config.Requires.bindings table.
 local registry = {}
 
 --- Resolved-lookup cache: key -> BaseItem row | false (false = confirmed
@@ -752,4 +751,41 @@ function ItemService.deleteCategory(categoryId)
     category:delete()
     return true, nil
 end
+
+local function registerPluginRequirements(context)
+    local pluginNames = {}
+    for _, name in ipairs(context.plugins or {}) do table.insert(pluginNames, name) end
+    table.sort(pluginNames)
+    for _, pluginName in ipairs(pluginNames) do
+        local path = 'plugins/' .. pluginName .. '/shared/config.lua'
+        local content = LoadResourceFile(GetCurrentResourceName(), path)
+        if content then
+            local chunk = load(content, path, 't', {})
+            if chunk then
+                local ok, config = pcall(chunk)
+                if ok and config and config.Requires and config.Requires.bindings then
+                    ItemService.registerRequirements(pluginName, config.Requires.bindings)
+                end
+            end
+        end
+    end
+end
+
+local function reportUnboundRequirements()
+    local unbound = {}
+    for _, key in ipairs(ItemService.getRequiredBindingKeys()) do
+        if not ItemService.hasBinding(key) then table.insert(unbound, key) end
+    end
+    if #unbound > 0 then
+        print('[Obelisk] ' .. #unbound .. ' item binding(s) unbound, dependent features inactive: ' .. table.concat(unbound, ', '))
+    end
+end
+
+if type(LifecycleService) == 'table' and type(LifecycleService.register) == 'function' then
+    LifecycleService.register('module', 'oblsk_items', {
+        register = registerPluginRequirements,
+        boot = reportUnboundRequirements,
+    })
+end
+
 return ItemService

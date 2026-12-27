@@ -18,7 +18,15 @@ local makeFakeQueryBuilderModule = dofile(CORE_ROOT .. '/tests/support/fake_quer
 
 dofile(scriptDir .. '../server/models/BaseItem.lua')
 dofile(scriptDir .. '../server/models/ItemBinding.lua')
+local originalLifecycleService = LifecycleService
+local lifecycleHooks
+LifecycleService = {register = function(kind, name, hooks)
+    assert(kind == 'module')
+    assert(name == 'oblsk_items')
+    lifecycleHooks = hooks
+end}
 dofile(scriptDir .. '../server/services/ItemService.lua')
+LifecycleService = originalLifecycleService
 
 local tests, failures, passed = {}, {}, 0
 local function test(name, fn) tests[#tests + 1] = { name = name, fn = fn } end
@@ -135,6 +143,33 @@ test('getRequiredBindingKeys returns empty table when no keys registered', funct
     withFreshState(function(tables)
         local keys = ItemService.getRequiredBindingKeys()
         eq(#keys, 0, 'should return empty table when nothing registered')
+    end)
+end)
+
+test('lifecycle registers plugin requirements before boot resolves binding rows', function()
+    withFreshState(function()
+        local originalLoad, originalPrint, originalWhere = LoadResourceFile, print, ItemBinding.where
+        local queries, messages = 0, {}
+        local config = 'return { Requires = { bindings = { ["currency.cash"] = { live = false } } } }'
+        LoadResourceFile = function(_, path)
+            if path == 'plugins/banking/shared/config.lua' then return config end
+        end
+        print = function(message) messages[#messages + 1] = tostring(message) end
+        ItemBinding.where = function()
+            return {first = function() queries = queries + 1; return nil end}
+        end
+
+        eq(type(lifecycleHooks.register), 'function')
+        eq(type(lifecycleHooks.boot), 'function')
+        lifecycleHooks.register({plugins = {'banking', 'plugin_without_config'}})
+        eq(queries, 0, 'register phase must only collect plugin definitions')
+        eq(ItemService.getRequiredBindingKeys()[1], 'currency.cash')
+        lifecycleHooks.boot()
+        eq(queries, 1, 'boot phase resolves the DB binding after migrations')
+        truthy(table.concat(messages, '\n'):find('currency.cash', 1, true),
+            'boot phase should report an unbound required key')
+
+        LoadResourceFile, print, ItemBinding.where = originalLoad, originalPrint, originalWhere
     end)
 end)
 
