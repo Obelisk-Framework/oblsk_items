@@ -366,6 +366,119 @@ function ItemService.queueAdd(tx, source, baseItem, amount, data, forceNewStack)
     return true
 end
 
+local function positiveId(value)
+    local id = tonumber(value)
+    if not id or id <= 0 or id >= math.huge or id % 1 ~= 0 then return nil end
+    return id
+end
+
+local function loadRespawnInventory(characterId)
+    local frontier = Item:with('baseItemRelation'):where('owner_type', 'character')
+        :where('owner_id', characterId):orderBy('id', 'asc'):get()
+    local characterOwner, descendantOwner, seen, actions = {type = 'character', id = characterId}, {}, {}, {}
+
+    while #frontier > 0 do
+        local frontierById, parentIds = {}, {}
+        for _, row in ipairs(frontier) do
+            local id, ownerId = positiveId(row.id), positiveId(row.owner_id)
+            if not id or seen[id] then return nil, 'Inventory contains an invalid or repeated item identity' end
+            if row.owner_type == 'character' then
+                if ownerId ~= characterId then return nil, 'Inventory has an invalid character owner' end
+            elseif row.owner_type ~= 'item' or not descendantOwner[ownerId] then
+                return nil, 'Inventory has an invalid item parent'
+            end
+            local base = row.baseItemRelation
+            if type(base) ~= 'table' then return nil, 'Inventory references a missing base item' end
+
+            seen[id], row.id, row.owner_id = true, id, ownerId
+            row.base_item_id = positiveId(row.base_item_id)
+            if not row.base_item_id then return nil, 'Inventory contains an invalid base item identity' end
+            local inheritedOwner = row.owner_type == 'character' and characterOwner or descendantOwner[ownerId]
+            local keep = isTruthyFlag(base.is_kept_after_respawn)
+            descendantOwner[id] = keep and {type = 'item', id = id} or inheritedOwner
+            frontierById[id] = row
+            parentIds[#parentIds + 1] = id
+
+            if not keep then
+                actions[#actions + 1] = {kind = 'delete', row = row}
+            elseif row.owner_type ~= inheritedOwner.type or ownerId ~= inheritedOwner.id then
+                actions[#actions + 1] = {kind = 'move', row = row, owner = inheritedOwner}
+            end
+        end
+
+        frontier = Item:with('baseItemRelation'):where('owner_type', 'item')
+            :whereIn('owner_id', parentIds):orderBy('id', 'asc'):get()
+        for _, child in ipairs(frontier) do
+            local parentId = positiveId(child.owner_id)
+            local parent = frontierById[parentId]
+            if not parent or not isTruthyFlag(parent.baseItemRelation.is_container) then
+                return nil, 'Inventory has contents under a missing or non-container parent'
+            end
+        end
+    end
+    return actions
+end
+
+--- Keep catalog items marked for respawn and remove the rest of the active
+--- character's inventory, promoting kept descendants out of deleted containers.
+--- @param source number
+--- @return boolean, string|nil reason
+function ItemService.removeItemsOnRespawn(source)
+    if type(source) ~= 'number' or source <= 0 or source >= math.huge or source % 1 ~= 0 then
+        return false, 'Invalid player source'
+    end
+
+    local owner, reason = resolveOwner(source)
+    local characterId = owner and positiveId(owner.id)
+    if not characterId then return false, reason or 'Invalid active character' end
+    if type(Schema) ~= 'table' or type(Schema.hasColumn) ~= 'function' then
+        return false, 'Respawn retention schema cannot be verified'
+    end
+    local schemaChecked, hasRetentionFlag = pcall(Schema.hasColumn, 'base_items', 'is_kept_after_respawn')
+    if not schemaChecked then return false, 'Could not verify respawn retention schema: ' .. tostring(hasRetentionFlag) end
+    if not hasRetentionFlag then return false, 'Respawn retention flag is not installed' end
+
+    local loaded, actions, loadError = pcall(loadRespawnInventory, characterId)
+    if not loaded then return false, 'Could not inspect inventory: ' .. tostring(actions) end
+    if not actions then return false, loadError end
+    if #actions == 0 then return true end
+
+    local ownerChecked, activeOwner = pcall(resolveOwner, source)
+    if not ownerChecked or not activeOwner or positiveId(activeOwner.id) ~= characterId then
+        return false, 'Active character changed during inventory cleanup'
+    end
+
+    if type(QueryBuilder) ~= 'table' or type(QueryBuilder.queueUpdate) ~= 'function' or
+       type(QueryBuilder.queueDelete) ~= 'function' or
+       type(Database.transaction) ~= 'function' then
+        return false, 'Atomic inventory cleanup is unavailable'
+    end
+
+    local started, committed, outcome = pcall(Database.transaction, function(tx)
+        for index = #actions, 1, -1 do
+            local action = actions[index]
+            local row = action.row
+            local query = Item:where('id', row.id):where('owner_type', row.owner_type)
+                :where('owner_id', row.owner_id):where('base_item_id', row.base_item_id)
+            if action.kind == 'move' then
+                query:queueUpdate(tx, {
+                    owner_type = action.owner.type,
+                    owner_id = action.owner.id,
+                    updated_at = Database.now(),
+                }, {expectedAffectedRows = 1})
+            else
+                query:queueDelete(tx, {expectedAffectedRows = 1})
+            end
+        end
+    end)
+
+    if not started then return false, 'Inventory cleanup outcome is unknown: ' .. tostring(committed) end
+    if committed then return true end
+    if outcome == 'unsupported' then return false, 'Database connector does not support atomic cleanup' end
+    if outcome == 'rolled_back' then return false, 'Inventory changed; cleanup rolled back' end
+    return false, 'Inventory cleanup did not start'
+end
+
 --- Binding registry: key -> { live = bool, hint = string|nil, uses = { [pluginName] = description|true } }.
 --- Populated by ItemService.registerRequirements during the module register phase
 --- with each plugin's shared/config.lua Config.Requires.bindings table.
