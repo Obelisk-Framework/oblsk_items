@@ -1,0 +1,91 @@
+name: Items CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  items-tests:
+    name: Items module tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out framework test harness
+        uses: actions/checkout@v4
+        with:
+          repository: Obelisk-Framework/framework
+          # Framework PR #55 fixes BaseModel persistence of Database.NULL.
+          # Switch to main after PR #55 merges.
+          ref: 6ed720b966629df17d6f4a44aad318ffb93ac3a2
+          path: framework
+
+      - name: Check out Items module
+        uses: actions/checkout@v4
+        with:
+          path: framework/modules/oblsk_items
+
+      - name: Install Lua 5.4
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.4
+
+      - name: Run Items specs
+        working-directory: framework/modules/oblsk_items
+        run: |
+          set -uo pipefail
+          mapfile -d '' specs < <(find tests -type f -name '*_spec.lua' -print0 | sort -z)
+          if [ "${#specs[@]}" -eq 0 ]; then
+            echo 'No Items specs found' >&2
+            exit 1
+          fi
+          echo "Found ${#specs[@]} Items specs"
+          failed=0
+          for spec in "${specs[@]}"; do
+            if [ "$spec" = 'tests/item_service_transaction_spec.lua' ]; then
+              continue
+            fi
+            if lua5.4 "$spec"; then
+              echo "PASS: $spec"
+            else
+              echo "FAIL: $spec"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+  item-transactions:
+    name: Item transaction planning
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out transaction API harness
+        uses: actions/checkout@v4
+        with:
+          repository: Obelisk-Framework/framework
+          # This spec asserts expectedAffectedRows, added by framework PR #42.
+          # Switch to main after PR #42 merges.
+          ref: 2b060bb1b0763c167a6933fd185d5f6eb97a1107
+          path: framework
+
+      - name: Check out Items module
+        uses: actions/checkout@v4
+        with:
+          path: framework/modules/oblsk_items
+
+      - name: Install Lua 5.4
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y lua5.4
+
+      - name: Run transaction spec
+        working-directory: framework/modules/oblsk_items
+        run: |
+          set -euo pipefail
+          spec=tests/item_service_transaction_spec.lua
+          if [ ! -f "$spec" ]; then
+            echo "Missing Items transaction spec: $spec" >&2
+            exit 1
+          fi
+          lua5.4 "$spec"

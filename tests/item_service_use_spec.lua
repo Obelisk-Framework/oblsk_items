@@ -25,6 +25,7 @@ end
 --- uses: find as a "class" lookup and copyTable as an instance method).
 local function makeBaseItem(attributes)
     local baseItem = { attributes = attributes }
+    setmetatable(baseItem, { __index = attributes })
     function baseItem:copyTable(t)
         local copy = {}
         for k, v in pairs(t) do copy[k] = v end
@@ -57,7 +58,7 @@ test('use: a useable item with a registered action calls ActionService.execute w
         is_useable = true,
         actions = { { action_id = 42, data = { foo = 'bar' } } },
     })
-    local item = { attributes = { base_item_id = 1 } }
+    local item = { base_item_id = 1 }
     local fakePlayer = { getSource = function(self) return 999 end }
 
     withStubs({
@@ -84,7 +85,7 @@ test('use: onlyActionDbId runs only the matching pipeline entry', function()
             { action_id = 43, data = { baz = 'qux' } },
         },
     })
-    local item = { attributes = { base_item_id = 3 } }
+    local item = { base_item_id = 3 }
     local fakePlayer = { getSource = function(self) return 999 end }
 
     withStubs({
@@ -105,7 +106,7 @@ test('use: a non-useable item does nothing', function()
         is_useable = false,
         actions = { { action_id = 42, data = {} } },
     })
-    local item = { attributes = { base_item_id = 2 } }
+    local item = { base_item_id = 2 }
     local fakePlayer = { getSource = function(self) return 999 end }
 
     withStubs({

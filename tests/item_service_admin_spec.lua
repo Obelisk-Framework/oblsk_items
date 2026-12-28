@@ -12,6 +12,9 @@ dofile(CORE_ROOT .. '/core/server/ORM/QueryBuilder.lua')
 dofile(CORE_ROOT .. '/core/server/ORM/Schema.lua')
 dofile(CORE_ROOT .. '/core/server/ORM/BaseModel.lua')
 dofile(scriptDir .. '../server/models/BaseItem.lua')
+dofile(scriptDir .. '../server/models/Item.lua')
+dofile(scriptDir .. '../server/models/ItemBinding.lua')
+dofile(CORE_ROOT .. '/core/server/Models/Action.lua')
 
 -- CharacterService stub: ItemService.add needs an active character to give to.
 CharacterService = {}
