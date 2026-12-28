@@ -372,6 +372,16 @@ local function positiveId(value)
     return id
 end
 
+local function respawnIdentityMatches(player, source, characterId)
+    local sourceRead, currentSource = pcall(player.getSource, player)
+    if not sourceRead or currentSource ~= source or
+       type(PlayerService) ~= 'table' or type(PlayerService.get) ~= 'function' then return false end
+    local playerRead, currentPlayer = pcall(PlayerService.get, source)
+    if not playerRead or currentPlayer ~= player then return false end
+    local characterRead, owner = pcall(resolveOwner, source)
+    return characterRead and owner and positiveId(owner.id) == characterId
+end
+
 local function loadRespawnInventory(characterId)
     local frontier = Item:with('baseItemRelation'):where('owner_type', 'character')
         :where('owner_id', characterId):orderBy('id', 'asc'):get()
@@ -421,13 +431,20 @@ end
 
 --- Keep catalog items marked for respawn and remove the rest of the active
 --- character's inventory, promoting kept descendants out of deleted containers.
---- @param source number
+--- @param player table current PlayerService Player instance
 --- @return boolean, string|nil reason
-function ItemService.removeItemsOnRespawn(source)
-    if type(source) ~= 'number' or source <= 0 or source >= math.huge or source % 1 ~= 0 then
-        return false, 'Invalid player source'
+function ItemService.removeItemsOnRespawn(player)
+    if type(player) ~= 'table' or type(player.getSource) ~= 'function' then
+        return false, 'Player instance required'
     end
-
+    local sourceRead, source = pcall(player.getSource, player)
+    if not sourceRead or type(source) ~= 'number' or source <= 0 or source >= math.huge or source % 1 ~= 0 then
+        return false, 'Invalid Player source'
+    end
+    if type(PlayerService) ~= 'table' or type(PlayerService.get) ~= 'function' or
+       PlayerService.get(source) ~= player then
+        return false, 'Player session is no longer active'
+    end
     local owner, reason = resolveOwner(source)
     local characterId = owner and positiveId(owner.id)
     if not characterId then return false, reason or 'Invalid active character' end
@@ -443,31 +460,31 @@ function ItemService.removeItemsOnRespawn(source)
     if not actions then return false, loadError end
     if #actions == 0 then return true end
 
-    local ownerChecked, activeOwner = pcall(resolveOwner, source)
-    if not ownerChecked or not activeOwner or positiveId(activeOwner.id) ~= characterId then
-        return false, 'Active character changed during inventory cleanup'
+    if not respawnIdentityMatches(player, source, characterId) then
+        return false, 'Player or active character changed during inventory cleanup'
     end
 
-    if type(QueryBuilder) ~= 'table' or type(QueryBuilder.queueUpdate) ~= 'function' or
-       type(QueryBuilder.queueDelete) ~= 'function' or
-       type(Database.transaction) ~= 'function' then
+    if type(Database.transaction) ~= 'function' then
         return false, 'Atomic inventory cleanup is unavailable'
     end
 
-    local started, committed, outcome = pcall(Database.transaction, function(tx)
+    local started, committed, outcome = pcall(Database.transaction, function()
+        if type(Database.inTransaction) ~= 'function' or not Database.inTransaction() then
+            error('Implicit transaction support is unavailable')
+        end
         for index = #actions, 1, -1 do
             local action = actions[index]
             local row = action.row
             local query = Item:where('id', row.id):where('owner_type', row.owner_type)
                 :where('owner_id', row.owner_id):where('base_item_id', row.base_item_id)
             if action.kind == 'move' then
-                query:queueUpdate(tx, {
+                query:update({
                     owner_type = action.owner.type,
                     owner_id = action.owner.id,
                     updated_at = Database.now(),
                 }, {expectedAffectedRows = 1})
             else
-                query:queueDelete(tx, {expectedAffectedRows = 1})
+                query:delete({expectedAffectedRows = 1})
             end
         end
     end)

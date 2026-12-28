@@ -16,17 +16,36 @@ dofile(scriptDir .. '../server/services/ItemService.lua')
 
 Database.config.driver = 'mysql'
 Database.dialect = Dialects.resolve('mysql')
+local playerEvents = {}
+Obelisk = {on = function(name, handler) playerEvents[name] = handler end}
+SpawnManagerService = {markConnecting = function() end}
+SecureEventService = {endSession = function() end}
+-- PlayerService is loaded below after its event registry is installed.
 local source, characterId = 41, 500
 local activeCharacter = characterId
 CharacterService = {getActiveCharacterId = function() return activeCharacter end}
 
-local itemRows, baseRows, queryCount, transactions, transactionReply, retentionColumnExists
+-- Load a real PlayerService Player through the same join registration path.
+_G.Obelisk = Obelisk
+_G.source = source
+PlayerService = nil
+dofile(root .. '/core/server/Services/PlayerService.lua')
+playerEvents.playerJoining()
+local player = PlayerService.get(source)
+
+local itemRows, baseRows, queryCount, transactions, transactionReply, retentionColumnExists, afterQuery, immediateIo
 local function reset(items, bases, connector)
     itemRows, baseRows, queryCount, transactions = items, bases, 0, {}
     retentionColumnExists = true
+    afterQuery = nil
+    immediateIo = {}
     activeCharacter = characterId
     Database.connector = connector or 'oblsk_connector'
     transactionReply = {true, 'committed'}
+    Database.executeQuery = function(sql)
+        immediateIo[#immediateIo + 1] = sql
+        error('respawn cleanup attempted immediate database I/O')
+    end
     Database.query = function(sql, params)
         queryCount = queryCount + 1
         local rows, ids = {}, {}
@@ -60,12 +79,21 @@ local function reset(items, bases, connector)
             for key, value in pairs(row) do copy[key] = value end
             copies[#copies + 1] = copy
         end
+        if afterQuery then
+            local hook = afterQuery
+            afterQuery = nil
+            hook(sql)
+        end
         return copies
     end
     exports['oblsk_connector'] = {
         transactionSync = function(_, batch)
             transactions[#transactions + 1] = batch
             return transactionReply[1], transactionReply[2]
+        end,
+        executeSync = function(_, sql)
+            immediateIo[#immediateIo + 1] = sql
+            error('respawn cleanup attempted immediate connector I/O')
         end,
     }
 end
@@ -106,9 +134,10 @@ do
         base(4, false, true), base(5, false, false), base(6, true, true),
     })
 
-    local ok, reason = ItemService.removeItemsOnRespawn(source)
+    local ok, reason = ItemService.removeItemsOnRespawn(player)
     check(ok, reason)
     eq(#transactions, 1, 'cleanup should commit one transaction')
+    eq(#immediateIo, 0, 'cleanup must stage writes instead of executing immediate I/O')
     local batch, indexes = transactions[1], {}
     local oldOwners = {
         [1] = {'character', characterId, 1}, [2] = {'item', 1, 2}, [3] = {'item', 1, 3},
@@ -154,7 +183,7 @@ end
 
 do
     reset({item(1, 99, 'character', characterId)}, {})
-    local ok, reason = ItemService.removeItemsOnRespawn(source)
+    local ok, reason = ItemService.removeItemsOnRespawn(player)
     eq(ok, false)
     check(reason:find('missing base item', 1, true), 'missing catalog records should fail before deleting inventory')
     eq(#transactions, 0)
@@ -163,7 +192,7 @@ end
 do
     reset({item(1, 5, 'character', characterId)}, {base(5, false, false)})
     retentionColumnExists = false
-    local ok, reason = ItemService.removeItemsOnRespawn(source)
+    local ok, reason = ItemService.removeItemsOnRespawn(player)
     eq(ok, false)
     check(reason:find('retention flag is not installed', 1, true))
     eq(queryCount, 1, 'missing retention schema should fail before reading inventory')
@@ -173,7 +202,7 @@ end
 do
     reset({item(1, 5, 'character', characterId)}, {base(5, false, false)})
     CharacterService.getActiveCharacterId = function() return nil end
-    local ok, reason = ItemService.removeItemsOnRespawn(source)
+    local ok, reason = ItemService.removeItemsOnRespawn(player)
     eq(ok, false)
     check(reason:find('active character', 1, true))
     eq(queryCount, 0, 'missing character identity must be rejected before reading inventory')
@@ -182,7 +211,7 @@ end
 
 do
     reset({item(1, 5, 'character', characterId)}, {base(5, false, false)}, 'oxmysql')
-    local ok, reason = ItemService.removeItemsOnRespawn(source)
+    local ok, reason = ItemService.removeItemsOnRespawn(player)
     eq(ok, false)
     check(reason:find('atomic', 1, true), 'unsupported adapters should fail closed')
     eq(#transactions, 0, 'unsupported adapter must not receive cleanup writes')
@@ -190,8 +219,19 @@ end
 
 do
     reset({item(1, 5, 'character', characterId)}, {base(5, false, false)})
+    local inTransaction = Database.inTransaction
+    Database.inTransaction = nil
+    local ok = ItemService.removeItemsOnRespawn(player)
+    Database.inTransaction = inTransaction
+    eq(ok, false, 'older transaction APIs must fail before an immediate write can run')
+    eq(#immediateIo, 0)
+    eq(#transactions, 0)
+end
+
+do
+    reset({item(1, 5, 'character', characterId)}, {base(5, false, false)})
     transactionReply = {false, 'rolled_back'}
-    local ok, reason = ItemService.removeItemsOnRespawn(source)
+    local ok, reason = ItemService.removeItemsOnRespawn(player)
     eq(ok, false)
     check(reason:find('rolled back', 1, true), 'a stale row outcome should surface as a cleanup failure')
     eq(#transactions, 1)
@@ -205,11 +245,41 @@ do
         calls = calls + 1
         return calls == 1 and characterId or characterId + 1
     end
-    local ok, reason = ItemService.removeItemsOnRespawn(source)
+    local ok, reason = ItemService.removeItemsOnRespawn(player)
     eq(ok, false)
-    check(reason:find('Active character changed', 1, true))
+    check(reason:find('active character changed', 1, true))
     eq(#transactions, 0, 'changed character identity must not queue cleanup')
     CharacterService.getActiveCharacterId = function() return activeCharacter end
+end
+
+do
+    reset({item(1, 5, 'character', characterId)}, {base(5, false, false)})
+    local stalePlayer = player
+    _G.source = source
+    playerEvents.playerJoining()
+    player = PlayerService.get(source)
+    check(player ~= stalePlayer, 'a reused source should receive a new Player identity')
+    local ok, reason = ItemService.removeItemsOnRespawn(stalePlayer)
+    eq(ok, false)
+    check(reason:find('no longer active', 1, true))
+    eq(queryCount, 0, 'a stale Player must be rejected before inventory reads')
+    eq(#transactions, 0)
+end
+
+do
+    reset({item(1, 5, 'character', characterId)}, {base(5, false, false)})
+    local stalePlayer = player
+    afterQuery = function(sql)
+        if sql:find('FROM `items`', 1, true) then
+            _G.source = source
+            playerEvents.playerJoining()
+            player = PlayerService.get(source)
+        end
+    end
+    local ok, reason = ItemService.removeItemsOnRespawn(stalePlayer)
+    eq(ok, false)
+    check(reason:find('Player or active character changed', 1, true))
+    eq(#transactions, 0, 'a source reused during inventory reads must not commit cleanup')
 end
 
 print('ItemService respawn cleanup checks passed')

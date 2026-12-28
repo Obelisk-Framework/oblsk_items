@@ -65,9 +65,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Obelisk-Framework/framework
-          # QueryBuilder transaction queue helpers and expectedAffectedRows from framework PR #73.
+          # Implicitly deferred QueryBuilder writes and expectedAffectedRows from framework PR #73.
           # Switch to main after PR #73 merges.
-          ref: a0214240afeb371c4f8f36d9112f457367178434
+          ref: bb2d23f9e39dfe9560f90c2f4bfd673b44b90045
           path: framework
 
       - name: Check out Items module
