@@ -17,9 +17,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Obelisk-Framework/framework
-          # Items PR #5 needs LifecycleService from paired framework PR #47.
-          # Switch to main after PR #47 merges.
-          ref: 79c2794000a02a387515eba1bd927cdcca1c2993
+          # Framework PR #55 fixes BaseModel persistence of Database.NULL.
+          # Switch to main after PR #55 merges.
+          ref: 6ed720b966629df17d6f4a44aad318ffb93ac3a2
           path: framework
 
       - name: Check out Items module
