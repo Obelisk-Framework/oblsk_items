@@ -617,6 +617,14 @@ function ItemService.createBaseItem(attributes, bindingKey)
     if not attributes.name or attributes.name == '' then
         return nil, 'Name is required'
     end
+
+    if isTruthyFlag(attributes.is_takeable) then
+        local normalized = {}
+        for field, value in pairs(attributes) do normalized[field] = value end
+        normalized.is_giveable = true
+        attributes = normalized
+    end
+
     local ok, result = pcall(function() return BaseItem:create(attributes) end)
     if not ok then
         return nil, 'Name already in use'
