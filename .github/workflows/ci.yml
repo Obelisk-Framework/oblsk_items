@@ -44,7 +44,8 @@ jobs:
           echo "Found ${#specs[@]} Items specs"
           failed=0
           for spec in "${specs[@]}"; do
-            if [ "$spec" = 'tests/item_service_transaction_spec.lua' ]; then
+            if [ "$spec" = 'tests/item_service_transaction_spec.lua' ] ||
+               [ "$spec" = 'tests/item_service_respawn_spec.lua' ]; then
               continue
             fi
             if lua5.4 "$spec"; then
@@ -64,9 +65,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Obelisk-Framework/framework
-          # This spec asserts expectedAffectedRows, added by framework PR #42.
-          # Switch to main after PR #42 merges.
-          ref: 2b060bb1b0763c167a6933fd185d5f6eb97a1107
+          # Implicitly deferred QueryBuilder writes and expectedAffectedRows from framework PR #73.
+          # Switch to main after PR #73 merges.
+          ref: ba5cf834ef1bba2d5eee1c0c3dc46b35241afccf
           path: framework
 
       - name: Check out Items module
@@ -79,13 +80,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y lua5.4
 
-      - name: Run transaction spec
+      - name: Run transaction specs
         working-directory: framework/modules/oblsk_items
         run: |
           set -euo pipefail
-          spec=tests/item_service_transaction_spec.lua
-          if [ ! -f "$spec" ]; then
-            echo "Missing Items transaction spec: $spec" >&2
-            exit 1
-          fi
-          lua5.4 "$spec"
+          for spec in tests/item_service_transaction_spec.lua tests/item_service_respawn_spec.lua; do
+            if [ ! -f "$spec" ]; then
+              echo "Missing Items transaction spec: $spec" >&2
+              exit 1
+            fi
+            lua5.4 "$spec"
+          done
