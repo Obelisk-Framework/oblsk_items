@@ -67,7 +67,7 @@ jobs:
           repository: Obelisk-Framework/framework
           # Implicitly deferred QueryBuilder writes and expectedAffectedRows from framework PR #73.
           # Switch to main after PR #73 merges.
-          ref: 68a2d1230081fdc39b97866ba0f35394caaad8e7
+          ref: ba5cf834ef1bba2d5eee1c0c3dc46b35241afccf
           path: framework
 
       - name: Check out Items module
