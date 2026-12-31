@@ -6,6 +6,8 @@ dofile(ROOT .. '/core/server/ORM/Dialects/MySQL.lua')
 dofile(ROOT .. '/core/server/ORM/Dialects/Postgres.lua')
 dofile(ROOT .. '/core/server/ORM/Database.lua')
 dofile(ROOT .. '/core/server/ORM/QueryBuilder.lua')
+local testUuid = '019535d6-8c00-7abc-8def-0123456789ab'
+UUID = { generate = function() return testUuid end }
 local makeFake = dofile(ROOT .. '/tests/support/fake_query_builder.lua')
 local fake = makeFake({ items = {
     [1] = { id = 1, base_item_id = 1, owner_type = 'character', owner_id = 5, amount = 20 },
