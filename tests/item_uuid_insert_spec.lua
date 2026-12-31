@@ -5,9 +5,8 @@ dofile(ROOT .. '/core/server/ORM/Dialects/Init.lua')
 dofile(ROOT .. '/core/server/ORM/Dialects/MySQL.lua')
 dofile(ROOT .. '/core/server/ORM/Dialects/Postgres.lua')
 dofile(ROOT .. '/core/server/ORM/Database.lua')
-dofile(ROOT .. '/core/server/Services/UUID.lua')
 local generatedItemId = '019535d6-8c00-7abc-8def-0123456789ab'
-exports.core = { generateUuidV7 = function() return generatedItemId end }
+UUID = { generate = function() return generatedItemId end }
 dofile(scriptDir .. '../server/services/ItemService.lua')
 
 CharacterService = { getActiveCharacterId = function(source) return source == 999 and generatedItemId or nil end }
