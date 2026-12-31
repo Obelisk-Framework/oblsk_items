@@ -40,7 +40,7 @@ end
 --- skipped with a warning, not treated as a hard failure.
 --- @param player table Player instance
 --- @param item table Item instance
---- @param onlyActionDbId number|nil when given, run only the pipeline
+--- @param onlyActionDbId string|nil when given, run only the pipeline
 ---   entry(ies) whose action_id matches this actions.id (a context-menu
 ---   click on one specific resolved action); when nil, run every pipeline
 ---   entry as before (the generic "Use" fallback for items without
@@ -237,7 +237,7 @@ end
 --- Total weight of everything a character carries: every top-level
 --- character-owned stack, plus recursively every item stored inside a
 --- container the character owns (owner_type = 'item', chained owner_id).
---- @param characterId number
+--- @param characterId string
 --- @return number
 local function totalCarriedWeight(characterId)
     local baseItemsById = {}
@@ -359,9 +359,10 @@ function ItemService.queueAdd(tx, source, baseItem, amount, data, forceNewStack)
         tx:add('UPDATE items SET amount = amount + ?, updated_at = ? WHERE id = ?',
             { amount, now, existing.id }, { expectedAffectedRows = 1 })
     else
-        tx:add([[INSERT INTO items (base_item_id, owner_type, owner_id, amount, data, created_at, updated_at)
-            VALUES (?, 'character', ?, ?, ?, ?, ?)]],
-            { baseItem.id, characterId, amount, json.encode(data or {}), now, now }, { expectedAffectedRows = 1 })
+        tx:add([[INSERT INTO items (id, base_item_id, owner_type, owner_id, amount, data, created_at, updated_at)
+            VALUES (?, ?, 'character', ?, ?, ?, ?, ?)]],
+            { UUID.generate(), baseItem.id, characterId, amount, json.encode(data or {}), now, now },
+            { expectedAffectedRows = 1 })
     end
     return true
 end
@@ -454,7 +455,7 @@ end
 --- so ItemService.setBinding can reuse it for post-creation rebinds too.
 --- Invalidates the resolve cache for `key` either way.
 --- @param key string
---- @param baseItemId number
+--- @param baseItemId string
 local function upsertBinding(key, baseItemId)
     local existingBinding = ItemBinding:where('key', key):first()
     if existingBinding then
@@ -492,7 +493,7 @@ end
 --- Points `key` at `baseItemId`, upserting the item_bindings row (same
 --- semantics as createBaseItem's bindingKey argument, usable after creation).
 --- @param key string
---- @param baseItemId number
+--- @param baseItemId string
 --- @return boolean
 function ItemService.setBinding(key, baseItemId)
     upsertBinding(key, baseItemId)
@@ -517,7 +518,7 @@ end
 --- JSON columns are intentionally excluded — `name` is the lookup key
 --- ItemService.binding() and every plugin's Config.Requires reference by
 --- string, and data/actions are config-shaped, not admin-panel-shaped.
---- @param baseItemId number
+--- @param baseItemId string
 --- @param attributes table any of: description, icon, weight, is_takeable,
 ---   is_giveable, is_dropable, is_container, is_useable, is_stackable, max_stack_amount
 --- @return boolean
@@ -562,7 +563,7 @@ end
 --- into its existing `data` JSON — every other existing `data` key is left
 --- untouched. `updateBaseItem`'s own `data` exclusion is unaffected: this
 --- is a separate, narrowly-scoped path for category-schema fields only.
---- @param baseItemId number
+--- @param baseItemId string
 --- @param values table { [fieldName] = value, ... } — keys not declared by
 ---   the item's category schema are silently ignored
 --- @return boolean ok false only if at least one required field resolved empty
@@ -612,7 +613,7 @@ end
 ---   any plugin has actually registered bindingKey as required; binding()
 ---   itself already warns on an unrequired key, that check doesn't need
 ---   duplicating here.
---- @return number|nil id, string|nil reason
+--- @return string|nil id, string|nil reason
 function ItemService.createBaseItem(attributes, bindingKey)
     if not attributes.name or attributes.name == '' then
         return nil, 'Name is required'
@@ -639,7 +640,7 @@ function ItemService.createBaseItem(attributes, bindingKey)
 end
 
 --- @param source number target player to give the item to
---- @param baseItemId number
+--- @param baseItemId string
 --- @param amount number
 --- @return boolean, string|nil reason
 function ItemService.giveToPlayer(source, baseItemId, amount)
@@ -662,7 +663,7 @@ end
 --- is a separate, narrowly-scoped write path just for the admin's Actions
 --- editor). Entries referencing an action_id not present in the `actions`
 --- table are skipped rather than rejecting the whole write.
---- @param baseItemId number
+--- @param baseItemId string
 --- @param actions table[] full replacement array of { action_id, data }
 --- @return boolean
 function ItemService.setBaseItemActions(baseItemId, actions)
@@ -708,7 +709,7 @@ function ItemService.listCategories()
 end
 
 --- @param attributes table { name: string, fields: table[]|nil }
---- @return number|nil id
+--- @return string|nil id
 --- @return string|nil reason set only when id is nil
 function ItemService.createCategory(attributes)
     if not attributes.name or attributes.name == '' then
@@ -725,7 +726,7 @@ function ItemService.createCategory(attributes)
     return result.id, nil
 end
 
---- @param categoryId number
+--- @param categoryId string
 --- @param attributes table any of: name, fields
 --- @return boolean ok
 --- @return string|nil reason set only when ok is false
@@ -746,7 +747,7 @@ function ItemService.updateCategory(categoryId, attributes)
     return true
 end
 
---- @param categoryId number
+--- @param categoryId string
 --- @return boolean ok
 --- @return string|nil reason set only when ok is false
 function ItemService.deleteCategory(categoryId)
