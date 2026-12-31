@@ -19,40 +19,24 @@ function Item:where(column, value) return QueryBuilder.new('items'):where(column
 CharacterService = { getActiveCharacterId = function(source) return source == 999 and 5 or nil end }
 dofile(scriptDir .. '../server/services/ItemService.lua')
 
--- This spec covers ItemService's queued writes. Its local transaction recorder
--- captures the options passed to add() without asserting Database's separate
--- transaction implementation.
-local function newTransaction()
-    local tx = { queries = {} }
-    function tx:add(query, params, options)
-        table.insert(self.queries, {
-            query = query,
-            params = params or {},
-            expectedAffectedRows = options and options.expectedAffectedRows,
-        })
-        return self
-    end
-    return tx
-end
-
 local cash = { id = 1, is_stackable = true }
-local debit = newTransaction()
+local debit = Database.newTransaction()
 assert(ItemService.queueRemove(debit, 999, cash, 25) == true)
 assert(#debit.queries == 2)
 assert(debit.queries[1].expectedAffectedRows == 1 and debit.queries[2].expectedAffectedRows == 1)
 assert(fake.new('items'):where('id', 1):first().amount == 20, 'queueRemove mutated inventory before commit')
 
-local credit = newTransaction()
+local credit = Database.newTransaction()
 assert(ItemService.queueAdd(credit, 999, cash, 30) == true)
 assert(#credit.queries == 1 and credit.queries[1].expectedAffectedRows == 1)
 assert(fake.new('items'):where('id', 1):first().amount == 20, 'queueAdd mutated inventory before commit')
 
-local insert = newTransaction()
+local insert = Database.newTransaction()
 assert(ItemService.queueAdd(insert, 999, { id = 2 }, 1, { variant = 3 }, true) == true)
 assert(#insert.queries == 1 and insert.queries[1].query:find('INSERT INTO items', 1, true))
 assert(insert.queries[1].expectedAffectedRows == 1)
 
-local rejected = newTransaction()
+local rejected = Database.newTransaction()
 local ok = ItemService.queueRemove(rejected, 999, cash, 100)
 assert(ok == false and #rejected.queries == 0, 'insufficient inventory must queue no writes')
 print('ItemService transactional inventory planning: 9/9 passed')
